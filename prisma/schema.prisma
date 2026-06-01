@@ -1,0 +1,152 @@
+// ReplyOS data model. Postgres. Vector memory uses Float[] + in-app cosine
+// similarity for the MVP; swap to pgvector for production scale.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String    @id @default(cuid())
+  xUserId        String?   @unique
+  xUsername      String    @unique
+  displayName    String?
+  accessToken    String? // AES-256-GCM encrypted
+  refreshToken   String? // AES-256-GCM encrypted
+  tokenExpiresAt DateTime?
+  toneProfile    Json? // { voice, dos, donts, examples }
+  createdAt      DateTime  @default(now())
+
+  watchedAccounts WatchedAccount[]
+  feedbackEvents  FeedbackEvent[]
+  replyDrafts     ReplyDraft[]
+  replyMemories   ReplyMemory[]
+  mutes           Mute[]
+  pushSubs        PushSubscription[]
+}
+
+model WatchedAccount {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  xUsername String
+  xUserId   String?
+  category  String   @default("founder") // founder | vc | engineer | devtools | other
+  priority  Int      @default(50) // 0-100, boosts final score
+  createdAt DateTime @default(now())
+
+  @@unique([userId, xUsername])
+}
+
+model Tweet {
+  id              String    @id @default(cuid())
+  xTweetId        String    @unique
+  authorId        String?
+  authorUsername  String
+  authorName      String?
+  authorBio       String?
+  authorFollowers Int?
+  authorVerified  Boolean   @default(false)
+  text            String
+  conversationId  String?
+  inReplyToId     String?
+  metrics         Json? // { like_count, reply_count, retweet_count, ... }
+  source          String // mentions | search | timeline
+  lang            String?
+  tweetCreatedAt  DateTime?
+  fetchedAt       DateTime  @default(now())
+
+  score          TweetScore?
+  drafts         ReplyDraft[]
+  feedbackEvents FeedbackEvent[]
+}
+
+model TweetScore {
+  id                String   @id @default(cuid())
+  tweetId           String   @unique
+  tweet             Tweet    @relation(fields: [tweetId], references: [id], onDelete: Cascade)
+  audienceScore     Float    @default(0)
+  authorScore       Float    @default(0)
+  opportunityScore  Float    @default(0)
+  velocityScore     Float    @default(0)
+  topicScore        Float    @default(0)
+  relationshipScore Float    @default(0)
+  riskScore         Float    @default(0)
+  finalScore        Float    @default(0)
+  reason            String   @default("")
+  topics            String[]
+  scoredBy          String   @default("rules") // rules | llm
+  createdAt         DateTime @default(now())
+}
+
+model ReplyDraft {
+  id            String   @id @default(cuid())
+  tweetId       String
+  tweet         Tweet    @relation(fields: [tweetId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userThought   String?
+  draft1        String?
+  draft2        String?
+  draft3        String?
+  selectedDraft String? // the chosen base draft text
+  finalText     String? // what was actually posted (after edits)
+  status        String   @default("draft") // draft | approved | posted | skipped
+  postedTweetId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model FeedbackEvent {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tweetId            String
+  tweet              Tweet    @relation(fields: [tweetId], references: [id], onDelete: Cascade)
+  action             String // replied | skipped | edited | posted | deleted | saved
+  editDistance       Int?
+  engagementAfter24h Int?
+  createdAt          DateTime @default(now())
+}
+
+model ReplyMemory {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tweetText  String
+  replyText  String
+  embedding  Float[] // cosine similarity in-app; pgvector upgrade later
+  engagement Int      @default(0)
+  createdAt  DateTime @default(now())
+}
+
+model Mute {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String // author | topic | keyword
+  value     String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, kind, value])
+}
+
+model OAuthState {
+  state     String   @id
+  verifier  String
+  createdAt DateTime @default(now())
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+}
